@@ -4,6 +4,7 @@ import com.cobblemon.mod.common.Cobblemon;
 import com.cobblemon.mod.common.entity.pokemon.PokemonEntity;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.player.PlayerEntity;
@@ -50,7 +51,7 @@ public abstract class PreventDamage {
       if (attacker instanceof ServerPlayerEntity player) {
         if (cobbleDaycare$isEgg(pokemon)) {
           cobbleDaycare$givePokemon(player, pokemon, pokemonEntity);
-          cir.cancel();
+          cir.setReturnValue(false);
         }
       }
     } catch (Exception e) {
@@ -68,8 +69,10 @@ public abstract class PreventDamage {
       if (pokemon.isPlayerOwned()) return;
       if (player == null) return;
       if (cobbleDaycare$isEgg(pokemon)) {
-        cobbleDaycare$givePokemon((ServerPlayerEntity) player, pokemon, pokemonEntity);
-        cir.cancel();
+        if (player instanceof ServerPlayerEntity serverPlayer) {
+          cobbleDaycare$givePokemon(serverPlayer, pokemon, pokemonEntity);
+        }
+        cir.setReturnValue(ActionResult.SUCCESS);
       }
     } catch (Exception e) {
       UltraDaycare.LOGGER.error("Error processing mob interaction: ", e);
@@ -79,20 +82,33 @@ public abstract class PreventDamage {
 
   @Unique
   private void cobbleDaycare$givePokemon(ServerPlayerEntity player, Pokemon pokemon, PokemonEntity pokemonEntity) {
-    if (UltraDaycare.config.isDebug()) {
-      UltraDaycare.LOGGER.info(
-        " Persistent data: " + pokemon.getPersistentData().getBoolean(UltraDaycare.TAG_SPAWNED) + " " +
-          " Owner: " + pokemon.isPlayerOwned());
-    }
-    if (pokemon.getPersistentData().getBoolean(UltraDaycare.TAG_SPAWNED) && !pokemon.isPlayerOwned()) {
-      pokemon.getPersistentData().remove(UltraDaycare.TAG_SPAWNED);
-      var party = Cobblemon.INSTANCE.getStorage().getParty(player);
-      party.add(pokemon);
-      for (Pokemon p : party) {
-        p.getPersistentData().remove(UltraDaycare.TAG_SPAWNED);
+    DaycareStorageService.runOnMainThread(player, () -> {
+      if (UltraDaycare.config.isDebug()) {
+        UltraDaycare.LOGGER.info(
+          " Persistent data: " + pokemon.getPersistentData().getBoolean(UltraDaycare.TAG_SPAWNED) + " " +
+            " Owner: " + pokemon.isPlayerOwned());
       }
-      pokemonEntity.remove(Entity.RemovalReason.DISCARDED);
-    }
+      if (pokemonEntity.isRemoved()) {
+        return;
+      }
+      if (pokemon.getPersistentData().getBoolean(UltraDaycare.TAG_SPAWNED) && !pokemon.isPlayerOwned()) {
+        if (!DaycareStorageService.hasStorageSpace(player)) {
+          DaycareStorageService.notifyStorageFull(player);
+          return;
+        }
+        pokemon.getPersistentData().remove(UltraDaycare.TAG_SPAWNED);
+        if (!DaycareStorageService.givePokemon(player, pokemon, true)) {
+          pokemon.getPersistentData().putBoolean(UltraDaycare.TAG_SPAWNED, true);
+          return;
+        }
+        for (Pokemon p : Cobblemon.INSTANCE.getStorage().getParty(player)) {
+          if (p != null) {
+            p.getPersistentData().remove(UltraDaycare.TAG_SPAWNED);
+          }
+        }
+        pokemonEntity.remove(Entity.RemovalReason.DISCARDED);
+      }
+    });
   }
 
   @Unique

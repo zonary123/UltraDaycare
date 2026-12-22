@@ -13,7 +13,9 @@ import com.google.gson.JsonParser;
 import com.kingpixel.cobbleutils.CobbleUtils;
 import com.kingpixel.cobbleutils.Model.CobbleUtilsTags;
 import com.kingpixel.cobbleutils.api.PermissionApi;
+import com.kingpixel.cobbleutils.util.PlayerUtils;
 import com.kingpixel.cobbleutils.util.PokemonUtils;
+import com.kingpixel.cobbleutils.util.TypeMessage;
 import com.kingpixel.cobbleutils.util.Utils;
 import com.kingpixel.cobbleutils.util.UtilsFile;
 import com.kingpixel.cobbleutils.util.UtilsLogger;
@@ -23,8 +25,10 @@ import com.kingpixel.ultradaycare.api.DaycareMode;
 import com.kingpixel.ultradaycare.api.DaycareRegistry;
 import com.kingpixel.ultradaycare.api.PokeMMODaycareMode;
 import com.kingpixel.ultradaycare.api.PokemonDaycareMode;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.commands.CommandTree;
 import com.kingpixel.ultradaycare.config.Config;
+import com.kingpixel.ultradaycare.config.IncubatorConfig;
 import com.kingpixel.ultradaycare.config.Language;
 import com.kingpixel.ultradaycare.database.DatabaseClient;
 import com.kingpixel.ultradaycare.database.DatabaseClientFactory;
@@ -40,6 +44,7 @@ import dev.architectury.event.events.common.LifecycleEvent;
 import dev.architectury.event.events.common.PlayerEvent;
 import kotlin.Unit;
 import net.fabricmc.api.ModInitializer;
+import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
 import org.apache.logging.log4j.Logger;
 
@@ -115,7 +120,7 @@ public class UltraDaycare implements ModInitializer {
    *
    * @return True if the player has the permission.
    */
-  public static boolean hasPermission(net.minecraft.server.command.ServerCommandSource player, String permission, int level) {
+  public static boolean hasPermission(ServerCommandSource player, String permission, int level) {
     if (PermissionApi.hasPermission(player, permission, level)) return true;
     if (permission.startsWith(MOD_ID)) {
       return PermissionApi.hasPermission(player, permission.replace(MOD_ID, "cobbledaycare"), level);
@@ -214,7 +219,7 @@ public class UltraDaycare implements ModInitializer {
       }
       activeList.removeIf(Objects::isNull);
       activeList.removeIf(mechanic -> {
-        if (mechanic instanceof com.kingpixel.ultradaycare.mechanics.pokemon.DayCarePokemon || mechanic instanceof com.kingpixel.ultradaycare.mechanics.pokemon.DayCareForm) {
+        if (mechanic instanceof DayCarePokemon || mechanic instanceof DayCareForm) {
           return false;
         }
         return !mechanic.isActive();
@@ -265,7 +270,7 @@ public class UltraDaycare implements ModInitializer {
       }
       int incSize = config.getIncubators().getSlots().size();
       for (int i = 0; i < incSize; i++) {
-        hasPermission(server.getCommandSource(), com.kingpixel.ultradaycare.config.IncubatorConfig.incubatorSlotPermission(i), 4);
+        hasPermission(server.getCommandSource(), IncubatorConfig.incubatorSlotPermission(i), 4);
       }
       CustomPokemonProperty.Companion.register(BreedablePropertyType.getInstance());
     });
@@ -278,60 +283,67 @@ public class UltraDaycare implements ModInitializer {
           LOGGER.error("Error loading user " + player.getName().getString(), throwable);
           return;
         }
-        if (user == null)
-          user = new User(player);
-        DatabaseClient.USERS.put(player.getUuid(), user);
-        user.setConnectedTime(System.currentTimeMillis());
-        boolean update = false;
-        if (user.getCountry() == null) {
+        User loadedUser = user != null ? user : new User(player);
+        DatabaseClient.USERS.put(player.getUuid(), loadedUser);
+        loadedUser.setConnectedTime(System.currentTimeMillis());
+
+        boolean countryUpdated = false;
+        if (loadedUser.getCountry() == null) {
           UserInfo info = playerCountry.computeIfAbsent(player.getUuid(), uuid -> fetchCountryInfo(player));
           if (info != null) {
-            user.setCountry(info.country());
+            loadedUser.setCountry(info.country());
+            countryUpdated = true;
+          }
+        }
+
+        boolean initialUpdate = countryUpdated;
+        DaycareStorageService.runOnMainThread(player, () -> {
+          boolean update = initialUpdate;
+          fixPlayer(player);
+
+          int numPlots = 1;
+          int size = UltraDaycare.config.getSlotPlots().size();
+          for (int i = 0; i < size; i++) {
+            if (hasPermission(player, Plot.plotPermission(i), 4)) {
+              numPlots = i + 1;
+            }
+          }
+
+          if (loadedUser.check(numPlots, player)) {
             update = true;
           }
-        }
 
-        fixPlayer(player);
-
-        int numPlots = 1;
-        int size = UltraDaycare.config.getSlotPlots().size();
-        for (int i = 0; i < size; i++) {
-          if (hasPermission(player, Plot.plotPermission(i), 4)) {
-            numPlots = i + 1;
+          int numIncubators = 1;
+          int incSlots = UltraDaycare.config.getIncubators().getSlots().size();
+          for (int i = 0; i < incSlots; i++) {
+            if (hasPermission(player, IncubatorConfig.incubatorSlotPermission(i), 4)) {
+              numIncubators = i + 1;
+            }
           }
-        }
-
-        if (user.check(numPlots, player))
-          update = true;
-
-        int numIncubators = 1;
-        int incSlots = UltraDaycare.config.getIncubators().getSlots().size();
-        for (int i = 0; i < incSlots; i++) {
-          if (hasPermission(player, com.kingpixel.ultradaycare.config.IncubatorConfig.incubatorSlotPermission(i), 4)) {
-            numIncubators = i + 1;
+          if (loadedUser.checkIncubators(numIncubators, player)) {
+            update = true;
           }
-        }
-        if (user.checkIncubators(numIncubators, player))
-          update = true;
 
-        if (user.fix(player))
-          update = true;
-
-        // Offline Breeding Simulation
-        long now = System.currentTimeMillis();
-        long lastActive = user.getLastActiveTime();
-        if (lastActive > 0) {
-          long elapsed = now - lastActive;
-          for (Plot plot : user.getPlots()) {
-            plot.checkOfflineBreeding(player, user, elapsed);
+          if (loadedUser.fix(player)) {
+            update = true;
           }
-        }
-        user.setLastActiveTime(now);
 
-        if (update)
-          user.markDirty();
+          long now = System.currentTimeMillis();
+          long lastActive = loadedUser.getLastActiveTime();
+          if (lastActive > 0) {
+            long elapsed = now - lastActive;
+            for (Plot plot : loadedUser.getPlots()) {
+              plot.checkOfflineBreeding(player, loadedUser, elapsed);
+            }
+          }
+          loadedUser.setLastActiveTime(now);
 
-        user.save();
+          if (update) {
+            loadedUser.markDirty();
+          }
+
+          loadedUser.save();
+        });
       }));
 
     PlayerEvent.PLAYER_QUIT.register(player -> {
@@ -415,54 +427,59 @@ public class UltraDaycare implements ModInitializer {
   }
 
   private static void fixPlayer(ServerPlayerEntity player) {
-    var user = database.getUser(player);
-    var party = Cobblemon.INSTANCE.getStorage().getParty(player);
+    DaycareStorageService.runOnMainThread(player, () -> {
+      var user = database.getUser(player);
+      var party = Cobblemon.INSTANCE.getStorage().getParty(player);
 
-    if (config.getIncubators().isEnabled() && config.getIncubators().isRestrictEggsInParty()) {
-      List<Pokemon> partyEggs = new ArrayList<>();
+      if (user != null && config.getIncubators().isEnabled() && config.getIncubators().isRestrictEggsInParty()) {
+        List<Pokemon> partyEggs = new ArrayList<>();
+        for (Pokemon pokemon : party) {
+          if (pokemon != null && "egg".equalsIgnoreCase(pokemon.showdownId())) {
+            partyEggs.add(pokemon);
+          }
+        }
+        for (Pokemon egg : partyEggs) {
+          if (party.remove(egg)) {
+            user.getStoredEggs().add(egg);
+            user.markDirty();
+            PlayerUtils.sendMessage(
+              player,
+              "&eEggs cannot be held directly in your party. Your egg was transferred to Incubator storage (/incubators).",
+              language.getPrefix(),
+              TypeMessage.CHAT
+            );
+          }
+        }
+      }
+
       for (Pokemon pokemon : party) {
-        if (pokemon != null && "egg".equalsIgnoreCase(pokemon.showdownId())) {
-          partyEggs.add(pokemon);
+        if (pokemon == null) continue;
+        fixBreedable(pokemon);
+        fixCountryInfo(pokemon, user != null ? user.getCountry() : null);
+        if (config.isFixIlegalAbilities()) {
+          PokemonUtils.isLegalAbility(pokemon);
         }
       }
-      for (Pokemon egg : partyEggs) {
-        party.remove(egg);
-        if (user != null) {
-          user.getStoredEggs().add(egg);
-          user.markDirty();
+
+      var pc = Cobblemon.INSTANCE.getStorage().getPC(player);
+      if (pc != null) {
+        for (Pokemon pokemon : pc) {
+          if (pokemon == null) continue;
+          fixBreedable(pokemon);
+          fixCountryInfo(pokemon, user != null ? user.getCountry() : null);
+          if (config.isFixIlegalAbilities()) {
+            PokemonUtils.isLegalAbility(pokemon);
+          }
         }
-        com.kingpixel.cobbleutils.util.PlayerUtils.sendMessage(
-            player,
-            "&eEggs cannot be held directly in your party. Your egg was transferred to Incubator storage (/incubators).",
-            language.getPrefix(),
-            com.kingpixel.cobbleutils.util.TypeMessage.CHAT
-        );
       }
-    }
-
-    for (Pokemon pokemon : party) {
-      fixBreedable(pokemon);
-      fixCountryInfo(pokemon, user != null ? user.getCountry() : null);
-      if (config.isFixIlegalAbilities()) {
-        PokemonUtils.isLegalAbility(pokemon);
-      }
-    }
-
-    var pc = Cobblemon.INSTANCE.getStorage().getPC(player);
-    for (Pokemon pokemon : pc) {
-      fixBreedable(pokemon);
-      fixCountryInfo(pokemon, user != null ? user.getCountry() : null);
-      if (config.isFixIlegalAbilities()) {
-        PokemonUtils.isLegalAbility(pokemon);
-      }
-    }
+    });
   }
 
   private static void fixCountryInfo(Pokemon pokemon, String country) {
     if (country == null)
       return;
-    if (!pokemon.getPersistentData().contains(com.kingpixel.ultradaycare.mechanics.pokemon.DayCareCountry.TAG)) {
-      pokemon.getPersistentData().putString(com.kingpixel.ultradaycare.mechanics.pokemon.DayCareCountry.TAG, country);
+    if (!pokemon.getPersistentData().contains(DayCareCountry.TAG)) {
+      pokemon.getPersistentData().putString(DayCareCountry.TAG, country);
     }
   }
 

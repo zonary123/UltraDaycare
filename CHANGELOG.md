@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.1] - 2026-12-22
+
+### Changed
+
+- **Updated Compatibility**: Updated compatibility for Cobblemon `1.8.4` and CobbleUtils `1.3.12`.
+
+### Fixed
+
+- **Full Party & PC Hatching Protection**: Hatching an egg from the incubators menu or external integrations is now safely blocked when both your party and PC are full, preventing eggs or incubator uses from being lost without receiving the newborn Pokémon.
+- **Safe Pokémon & Egg Delivery**: Collecting daycare eggs, withdrawing parents or caretakers, picking up wild eggs, and depositing Pokémon are now processed safely so nothing is consumed or lost when your storage is full.
+
 ## [1.4.0] - 2026-11-16
 
 ### Added

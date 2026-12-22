@@ -1,24 +1,27 @@
 package com.kingpixel.ultradaycare.models;
 
-import com.cobblemon.mod.common.Cobblemon;
 import com.cobblemon.mod.common.api.pokemon.PokemonProperties;
 import com.cobblemon.mod.common.api.pokemon.egg.EggGroup;
+import com.cobblemon.mod.common.battles.BattleRegistry;
 import com.cobblemon.mod.common.pokemon.Gender;
 import com.cobblemon.mod.common.pokemon.Pokemon;
-import com.kingpixel.cobbleutils.CobbleUtils;
 import com.kingpixel.cobbleutils.Model.CobbleUtilsTags;
+import com.kingpixel.cobbleutils.api.EconomyApi;
 import com.kingpixel.cobbleutils.api.PermissionApi;
 import com.kingpixel.cobbleutils.util.PlayerUtils;
 import com.kingpixel.cobbleutils.util.PokemonUtils;
 import com.kingpixel.cobbleutils.util.TypeMessage;
 import com.kingpixel.ultradaycare.UltraDaycare;
-import com.kingpixel.ultradaycare.mechanics.pokemon.DayCarePokemon;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.mechanics.Mechanics;
+import com.kingpixel.ultradaycare.mechanics.pokemon.DayCarePokemon;
 import lombok.Data;
 import lombok.ToString;
 import net.minecraft.registry.DynamicRegistryManager;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +34,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @Data
 @ToString
 public class Plot {
+  public static final String FERTILITY_TAG = "fertility";
+
   private Pokemon male;
   private Pokemon female;
   private CopyOnWriteArrayList<Pokemon> eggs;
@@ -57,7 +62,7 @@ public class Plot {
 
   public static boolean isNotBreedable(Pokemon pokemon) {
     return pokemon.getForm().getEggGroups().contains(EggGroup.UNDISCOVERED)
-        || UltraDaycare.config.getBlackList().isBlackListed(pokemon);
+      || UltraDaycare.config.getBlackList().isBlackListed(pokemon);
   }
 
   public static String plotPermission(int i) {
@@ -79,56 +84,64 @@ public class Plot {
   }
 
   private boolean isDitto(Pokemon pokemon) {
-    if (pokemon == null)
+    if (pokemon == null) {
       return false;
+    }
     return pokemon.getForm().getEggGroups().contains(EggGroup.DITTO);
   }
 
   public synchronized boolean canBreed(Pokemon pokemon, SelectGender gender) {
-    if (pokemon == null)
+    if (pokemon == null) {
       return false;
+    }
     UltraDaycare.fixBreedable(pokemon);
-    if (isNotBreedable(pokemon))
+    if (isNotBreedable(pokemon)) {
       return false;
+    }
     Pokemon other = gender == SelectGender.MALE ? female : male;
 
     boolean otherIsDitto = isDitto(other);
     boolean pokemonIsDitto = isDitto(pokemon);
-    if (pokemonIsDitto && otherIsDitto)
+    if (pokemonIsDitto && otherIsDitto) {
       return UltraDaycare.config.isDobbleDitto();
-    if (!pokemon.getPersistentData().getBoolean(CobbleUtilsTags.BREEDABLE_TAG))
+    }
+    if (!pokemon.getPersistentData().getBoolean(CobbleUtilsTags.BREEDABLE_TAG)) {
       return false;
+    }
     Gender pokemonGender = pokemon.getGender();
     if (gender == SelectGender.MALE) {
-      if (!pokemonGender.equals(Gender.MALE) && !pokemonGender.equals(Gender.GENDERLESS) && !otherIsDitto)
+      if (!pokemonGender.equals(Gender.MALE) && !pokemonGender.equals(Gender.GENDERLESS) && !otherIsDitto) {
         return false;
+      }
     } else {
-      if (!pokemonGender.equals(Gender.FEMALE) && !pokemonGender.equals(Gender.GENDERLESS) && !otherIsDitto)
+      if (!pokemonGender.equals(Gender.FEMALE) && !pokemonGender.equals(Gender.GENDERLESS) && !otherIsDitto) {
         return false;
+      }
     }
-    if (other == null)
+    if (other == null) {
       return true;
+    }
     if (other.getGender().equals(Gender.GENDERLESS)) {
       if (otherIsDitto) {
         return true;
-      } else {
-        return pokemonIsDitto;
       }
+      return pokemonIsDitto;
     }
-    if (pokemon.getGender().equals(Gender.GENDERLESS) && !pokemon.getForm().getEggGroups().contains(EggGroup.DITTO))
+    if (pokemon.getGender().equals(Gender.GENDERLESS) && !pokemon.getForm().getEggGroups().contains(EggGroup.DITTO)) {
       return false;
+    }
     for (EggGroup eggGroup : pokemon.getForm().getEggGroups()) {
       if (other.getForm().getEggGroups().contains(eggGroup)
-          || pokemon.getForm().getEggGroups().contains(EggGroup.DITTO))
+        || pokemon.getForm().getEggGroups().contains(EggGroup.DITTO)) {
         return true;
+      }
     }
     return false;
   }
 
   public synchronized void setTime(ServerPlayerEntity player) {
     if (hasTwoParents()) {
-      long cooldown = PlayerUtils.getCooldown(UltraDaycare.config.getCooldowns(), UltraDaycare.config.getCooldown(),
-          player);
+      long cooldown = PlayerUtils.getCooldown(UltraDaycare.config.getCooldowns(), UltraDaycare.config.getCooldown(), player);
       timeToHatch = System.currentTimeMillis() + cooldown;
     } else {
       timeToHatch = 0;
@@ -147,50 +160,71 @@ public class Plot {
     return male == null && female == null;
   }
 
-  public synchronized boolean giveEggs(ServerPlayerEntity player) {
-    if (!hasEggs())
+  public boolean giveEggs(ServerPlayerEntity player) {
+    if (player == null || !hasEggs()) {
       return false;
-    boolean removeEggs = false;
-    List<Pokemon> remove = new ArrayList<>();
-    User user = UltraDaycare.database.getUser(player);
+    }
+    return DaycareStorageService.callOnMainThread(player, () -> giveEggsOnMainThread(player), false);
+  }
+
+  private synchronized boolean giveEggsOnMainThread(ServerPlayerEntity player) {
+    if (!hasEggs()) {
+      return false;
+    }
+    List<Pokemon> delivered = new ArrayList<>();
+    User user = UltraDaycare.database != null ? UltraDaycare.database.getUser(player) : null;
     boolean restrict = UltraDaycare.config.getIncubators().isEnabled()
-        && UltraDaycare.config.getIncubators().isRestrictEggsInParty();
+      && UltraDaycare.config.getIncubators().isRestrictEggsInParty();
 
     for (Pokemon egg : eggs) {
-      if (egg == null)
+      if (egg == null) {
+        delivered.add(null);
         continue;
+      }
       if (restrict && user != null) {
         user.getStoredEggs().add(egg);
         user.markDirty();
-        PlayerUtils.sendMessage(player, "&aEgg added to your Incubator storage! Use /incubators to manage it.",
-            UltraDaycare.language.getPrefix(), TypeMessage.CHAT);
+        PlayerUtils.sendMessage(
+          player,
+          "&aEgg added to your Incubator storage! Use /incubators to manage it.",
+          UltraDaycare.language.getPrefix(),
+          TypeMessage.CHAT
+        );
+        delivered.add(egg);
       } else {
-        CobbleUtils.server.execute(() -> Cobblemon.INSTANCE.getStorage().getParty(player).add(egg));
+        if (!DaycareStorageService.givePokemon(player, egg, true)) {
+          break;
+        }
+        delivered.add(egg);
       }
-      remove.add(egg);
     }
-    if (!remove.isEmpty()) {
-      eggs.removeAll(remove);
-      removeEggs = true;
+
+    boolean anyDelivered = false;
+    for (Pokemon egg : delivered) {
+      eggs.remove(egg);
+      if (egg != null) {
+        anyDelivered = true;
+      }
     }
-    return removeEggs;
+    return anyDelivered;
   }
 
   public boolean check(ServerPlayerEntity player) {
     return false;
   }
 
-  private boolean hasCooldown(ServerPlayerEntity player) {
+  private boolean hasCooldown() {
     return timeToHatch > System.currentTimeMillis();
   }
 
   public int limitEggs(ServerPlayerEntity player) {
     int limit = 1;
     for (Map.Entry<String, Integer> limitEgg : UltraDaycare.config.getLimitEggs().entrySet()) {
-      if (limit > limitEgg.getValue())
+      if (limit > limitEgg.getValue()) {
         continue;
+      }
       if (UltraDaycare.hasPermission(player, limitEgg.getKey(), 4) ||
-          PermissionApi.hasPermission(player, "cobbleutils.breeding." + limitEgg.getValue(), 4)) {
+        PermissionApi.hasPermission(player, "cobbleutils.breeding." + limitEgg.getValue(), 4)) {
         limit = limitEgg.getValue();
       }
     }
@@ -199,16 +233,18 @@ public class Plot {
 
   public synchronized void checkRefund(ServerPlayerEntity player) {
     if (UltraDaycare.config.isEnableBreedingFee() && breedingPaid && !eggProducedSincePayment) {
-      com.kingpixel.cobbleutils.api.EconomyApi.addMoney(
-          player.getUuid(),
-          java.math.BigDecimal.valueOf(UltraDaycare.config.getBreedingFeePrice()),
-          UltraDaycare.config.getEconomyUse());
-      com.kingpixel.cobbleutils.util.PlayerUtils.sendMessage(
-          player,
-          UltraDaycare.language.getMessageBreedingEntranceRefunded()
-              .replace("%price%", String.valueOf(UltraDaycare.config.getBreedingFeePrice())),
-          UltraDaycare.language.getPrefix(),
-          com.kingpixel.cobbleutils.util.TypeMessage.CHAT);
+      EconomyApi.addMoney(
+        player.getUuid(),
+        BigDecimal.valueOf(UltraDaycare.config.getBreedingFeePrice()),
+        UltraDaycare.config.getEconomyUse()
+      );
+      PlayerUtils.sendMessage(
+        player,
+        UltraDaycare.language.getMessageBreedingEntranceRefunded()
+          .replace("%price%", String.valueOf(UltraDaycare.config.getBreedingFeePrice())),
+        UltraDaycare.language.getPrefix(),
+        TypeMessage.CHAT
+      );
     }
     this.breedingPaid = false;
     this.eggProducedSincePayment = false;
@@ -227,22 +263,28 @@ public class Plot {
   }
 
   public synchronized void checkOfflineBreeding(ServerPlayerEntity player, User user, long elapsedMillis) {
-    if (!UltraDaycare.getActiveMode().isPassiveBreedingEnabled())
+    if (!UltraDaycare.getActiveMode().isPassiveBreedingEnabled()) {
       return;
-    if (!UltraDaycare.config.isEnableOfflineBreeding())
+    }
+    if (!UltraDaycare.config.isEnableOfflineBreeding()) {
       return;
-    if (!hasTwoParents())
+    }
+    if (!hasTwoParents()) {
       return;
-    if (UltraDaycare.config.isEnableBreedingFee() && !breedingPaid)
+    }
+    if (UltraDaycare.config.isEnableBreedingFee() && !breedingPaid) {
       return;
+    }
 
     long interval = UltraDaycare.config.getOfflineBreedingInterval().toMillis();
-    if (interval <= 0)
+    if (interval <= 0) {
       return;
+    }
 
     long checks = elapsedMillis / interval;
-    if (checks <= 0)
+    if (checks <= 0) {
       return;
+    }
 
     int maxOffline = UltraDaycare.config.getMaxOfflineEggsPerPlot();
     int currentEggs = eggs.size();
@@ -257,84 +299,105 @@ public class Plot {
     }
   }
 
-  public synchronized boolean checkEgg(ServerPlayerEntity player, User user) {
+  public boolean checkEgg(ServerPlayerEntity player, User user) {
+    if (player == null || user == null) {
+      return false;
+    }
+    return DaycareStorageService.callOnMainThread(player, () -> checkEggOnMainThread(player, user), false);
+  }
+
+  private synchronized boolean checkEggOnMainThread(ServerPlayerEntity player, User user) {
     try {
       boolean update = false;
 
-      if (!UltraDaycare.getActiveMode().isPassiveBreedingEnabled())
-        return update;
+      if (!UltraDaycare.getActiveMode().isPassiveBreedingEnabled()) {
+        return false;
+      }
 
-      if (!hasTwoParents())
-        return update;
+      if (!hasTwoParents()) {
+        return false;
+      }
 
-      // Check if breeding is paid
       if (UltraDaycare.config.isEnableBreedingFee() && !breedingPaid) {
-        return update;
+        return false;
       }
 
       int index = user.getPlots().indexOf(this) + 1;
-      int sizeEggs = eggs.size();
-      if (sizeEggs >= limitEggs(player))
-        return update;
+      if (eggs.size() >= limitEggs(player)) {
+        return false;
+      }
 
       boolean femaleCanBreed = canBreed(female, SelectGender.FEMALE);
       boolean maleCanBreed = canBreed(male, SelectGender.MALE);
-      var party = Cobblemon.INSTANCE.getStorage().getParty(player);
+
+      MinecraftServer server = DaycareStorageService.resolveServer(player);
+      DynamicRegistryManager registryManager = server != null ? server.getRegistryManager() : DynamicRegistryManager.EMPTY;
+
       if (!femaleCanBreed) {
-        PlayerUtils.sendMessage(
+        Pokemon pokemonFemale = female.clone(false, registryManager);
+        if (DaycareStorageService.givePokemon(player, pokemonFemale, true)) {
+          PlayerUtils.sendMessage(
             player,
             PokemonUtils.replace(UltraDaycare.language.getMessageRemovedFemale(), female)
-                .replace("%plot%", index + ""),
+              .replace("%plot%", String.valueOf(index)),
             UltraDaycare.language.getPrefix(),
-            TypeMessage.CHAT);
-        checkRefund(player);
-        Pokemon pokemonFemale = female.clone(false, DynamicRegistryManager.EMPTY);
-        CobbleUtils.server.execute(() -> party.add(pokemonFemale));
-        setFemale(null);
-        user.markDirty();
+            TypeMessage.CHAT
+          );
+          checkRefund(player);
+          setFemale(null);
+          user.markDirty();
+          update = true;
+        }
       }
+
       if (!maleCanBreed) {
-        PlayerUtils.sendMessage(
+        Pokemon pokemonMale = male.clone(false, registryManager);
+        if (DaycareStorageService.givePokemon(player, pokemonMale, true)) {
+          PlayerUtils.sendMessage(
             player,
             PokemonUtils.replace(UltraDaycare.language.getMessageRemovedMale(), male)
-                .replace("%plot%", index + ""),
+              .replace("%plot%", String.valueOf(index)),
             UltraDaycare.language.getPrefix(),
-            TypeMessage.CHAT);
-        checkRefund(player);
-        Pokemon pokemonMale = male.clone(false, DynamicRegistryManager.EMPTY);
-        CobbleUtils.server.execute(() -> party.add(pokemonMale));
-        setMale(null);
-        user.markDirty();
+            TypeMessage.CHAT
+          );
+          checkRefund(player);
+          setMale(null);
+          user.markDirty();
+          update = true;
+        }
       }
-      if (!maleCanBreed || !femaleCanBreed)
-        return true;
+
+      if (!maleCanBreed || !femaleCanBreed) {
+        return update;
+      }
+
       fixCooldown(player);
-      if (!hasCooldown(player)) {
+      if (!hasCooldown()) {
         Pokemon egg = createEgg(player);
         if (!egg.getSpecies().showdownId().equals("egg")) {
           PlayerUtils.sendMessage(
-              player,
-              "You need install the datapacks to use this feature",
-              UltraDaycare.language.getPrefix(),
-              TypeMessage.CHAT);
+            player,
+            "You need install the datapacks to use this feature",
+            UltraDaycare.language.getPrefix(),
+            TypeMessage.CHAT
+          );
         } else {
           if (user.isNotifyCreateEgg()) {
-            List<Pokemon> pokemons = new ArrayList<>();
-            pokemons.add(male);
-            pokemons.add(female);
-            pokemons.add(egg);
+            List<Pokemon> pokemons = List.of(male, female, egg);
             PlayerUtils.sendMessage(
-                player,
-                PokemonUtils.replace(UltraDaycare.language.getMessageEggCreated()
-                    .replace("%pokemon3%", egg.getPersistentData().getString(DayCarePokemon.TAG_POKEMON)), pokemons),
-                UltraDaycare.language.getPrefix(),
-                TypeMessage.CHAT);
+              player,
+              PokemonUtils.replace(
+                UltraDaycare.language.getMessageEggCreated()
+                  .replace("%pokemon3%", egg.getPersistentData().getString(DayCarePokemon.TAG_POKEMON)),
+                pokemons
+              ),
+              UltraDaycare.language.getPrefix(),
+              TypeMessage.CHAT
+            );
           }
-          if (UltraDaycare.hasPermission(player, "ultradaycare.autoclaim", 4)) {
-            CobbleUtils.server.execute(() -> Cobblemon.INSTANCE.getStorage().getParty(player).add(egg));
-          } else {
-            eggs.add(egg);
-          }
+
+          deliverOrStoreNewEgg(player, user, egg);
+
           update = true;
           eggProducedSincePayment = true;
           processFertility(male);
@@ -342,8 +405,9 @@ public class Plot {
           setTime(player);
         }
       }
-      if (update)
+      if (update) {
         user.markDirty();
+      }
       return update;
     } catch (Exception e) {
       UltraDaycare.LOGGER.error("Error updating plot breeding: ", e);
@@ -351,29 +415,49 @@ public class Plot {
     }
   }
 
+  private void deliverOrStoreNewEgg(ServerPlayerEntity player, User user, Pokemon egg) {
+    if (!UltraDaycare.hasPermission(player, "ultradaycare.autoclaim", 4)) {
+      eggs.add(egg);
+      return;
+    }
+    boolean restrict = UltraDaycare.config.getIncubators().isEnabled()
+      && UltraDaycare.config.getIncubators().isRestrictEggsInParty();
+    if (restrict) {
+      user.getStoredEggs().add(egg);
+      return;
+    }
+    if (!DaycareStorageService.givePokemon(player, egg, false)) {
+      eggs.add(egg);
+    }
+  }
+
   private synchronized void fixCooldown(ServerPlayerEntity player) {
-    long correctCooldown = PlayerUtils.getCooldown(UltraDaycare.config.getCooldowns(),
-        UltraDaycare.config.getCooldown(), player);
+    long correctCooldown = PlayerUtils.getCooldown(
+      UltraDaycare.config.getCooldowns(),
+      UltraDaycare.config.getCooldown(),
+      player
+    );
     long correctTimeToHatch = System.currentTimeMillis() + correctCooldown;
-    if (timeToHatch > correctTimeToHatch)
+    if (timeToHatch > correctTimeToHatch) {
       timeToHatch = correctTimeToHatch;
+    }
   }
 
   public synchronized Pokemon createEgg(ServerPlayerEntity player) {
     Pokemon egg = PokemonProperties.Companion.parse("egg").create();
     egg.setUuid(UUID.randomUUID());
-    Pokemon firstEvolution = female;
     EggBuilder eggBuilder = EggBuilder.builder()
-        .firstEvolution(firstEvolution)
-        .egg(egg)
-        .female(female)
-        .male(male)
-        .player(player)
-        .build();
+      .firstEvolution(female)
+      .egg(egg)
+      .female(female)
+      .male(male)
+      .player(player)
+      .build();
     for (Mechanics mechanic : UltraDaycare.mechanics) {
       try {
-        if (mechanic.isActive())
+        if (mechanic.isActive()) {
           mechanic.applyEgg(eggBuilder);
+        }
       } catch (Exception e) {
         UltraDaycare.LOGGER.error("Error applying mechanic " + mechanic.getClass().getSimpleName() + ": ", e);
       }
@@ -381,10 +465,10 @@ public class Plot {
     return egg;
   }
 
-  public static final String FERTILITY_TAG = "fertility";
-
   private void processFertility(Pokemon pokemon) {
-    if (pokemon == null || !UltraDaycare.config.isEnableFertility()) return;
+    if (pokemon == null || !UltraDaycare.config.isEnableFertility()) {
+      return;
+    }
 
     var nbt = pokemon.getPersistentData();
     int fertility = nbt.contains(FERTILITY_TAG) ? nbt.getInt(FERTILITY_TAG) : UltraDaycare.config.getMaxFertility();
@@ -397,16 +481,39 @@ public class Plot {
     }
   }
 
-  public synchronized void addPokemon(ServerPlayerEntity player, Pokemon pokemon, SelectGender gender,
-      User user) {
-    if (gender == SelectGender.FEMALE)
-      addFemale(player, pokemon);
-    else
-      addMale(player, pokemon);
-    user.markDirty();
-    CobbleUtils.server.execute(() -> {
-      Cobblemon.INSTANCE.getStorage().getParty(player).remove(pokemon);
-      Cobblemon.INSTANCE.getStorage().getPC(player).remove(pokemon);
-    });
+  public boolean addPokemon(ServerPlayerEntity player,
+                            Pokemon pokemon,
+                            SelectGender gender,
+                            User user) {
+    if (player == null || pokemon == null || gender == null || user == null) {
+      return false;
+    }
+    return DaycareStorageService.callOnMainThread(player, () -> {
+      if (BattleRegistry.getBattleByParticipatingPlayer(player) != null) {
+        return false;
+      }
+      synchronized (this) {
+        if (!canBreed(pokemon, gender)) {
+          return false;
+        }
+        Pokemon removedPokemon = DaycareStorageService.removeByUuid(player, pokemon.getUuid());
+        if (removedPokemon == null) {
+          return false;
+        }
+        Pokemon existingParent = gender == SelectGender.FEMALE ? female : male;
+        if (existingParent != null && !DaycareStorageService.givePokemon(player, existingParent, true)) {
+          DaycareStorageService.givePokemon(player, removedPokemon, false);
+          return false;
+        }
+        if (gender == SelectGender.FEMALE) {
+          addFemale(player, removedPokemon);
+        } else {
+          addMale(player, removedPokemon);
+        }
+        user.markDirty();
+        user.save();
+        return true;
+      }
+    }, false);
   }
 }

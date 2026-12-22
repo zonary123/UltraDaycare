@@ -5,7 +5,6 @@ import ca.landonjw.gooeylibs2.api.button.Button;
 import ca.landonjw.gooeylibs2.api.button.GooeyButton;
 import ca.landonjw.gooeylibs2.api.page.GooeyPage;
 import ca.landonjw.gooeylibs2.api.template.types.ChestTemplate;
-import com.cobblemon.mod.common.Cobblemon;
 import com.cobblemon.mod.common.item.PokemonItem;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.kingpixel.cobbleutils.CobbleUtils;
@@ -15,6 +14,7 @@ import com.kingpixel.cobbleutils.Model.Rectangle;
 import com.kingpixel.cobbleutils.util.AdventureTranslator;
 import com.kingpixel.cobbleutils.util.PokemonUtils;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.models.Plot;
 import com.kingpixel.ultradaycare.models.SelectGender;
 import com.kingpixel.ultradaycare.models.User;
@@ -91,20 +91,13 @@ public class SelectPokemonMenu {
 
   private List<Button> getButtons(Plot plot, ServerPlayerEntity player, SelectGender gender, User user) {
     List<Button> buttons = new ArrayList<>();
-
-    for (Pokemon pokemon : Cobblemon.INSTANCE.getStorage().getParty(player)) {
-      if (pokemon != null && plot.canBreed(pokemon, gender)) {
-        addPokemon(pokemon, plot, player, gender, user, buttons);
-      }
+    List<Pokemon> candidates = DaycareStorageService.snapshotPartyAndPc(
+      player,
+      pokemon -> plot.canBreed(pokemon, gender)
+    );
+    for (Pokemon pokemon : candidates) {
+      addPokemon(pokemon, plot, player, gender, user, buttons);
     }
-
-    var pc = Cobblemon.INSTANCE.getStorage().getPC(player);
-    for (Pokemon pokemon : pc) {
-      if (pokemon != null && plot.canBreed(pokemon, gender)) {
-        addPokemon(pokemon, plot, player, gender, user, buttons);
-      }
-    }
-
     return buttons;
   }
 
@@ -118,9 +111,10 @@ public class SelectPokemonMenu {
       .display(display)
       .with(DataComponentTypes.CUSTOM_NAME, AdventureTranslator.toNative(PokemonUtils.getTranslatedName(pokemon)))
       .with(DataComponentTypes.LORE, new LoreComponent(AdventureTranslator.toNativeL(lore)))
-      .onClick(action -> UltraDaycare.getAsyncContext().runAsync(() -> {
-        plot.addPokemon(player, pokemon, gender, user);
-        UltraDaycare.language.getPlotMenu().open(player, plot, user, true);
+      .onClick(action -> DaycareStorageService.runOnMainThread(player, () -> {
+        if (plot.addPokemon(player, pokemon, gender, user)) {
+          UltraDaycare.language.getPlotMenu().open(player, plot, user, true);
+        }
       }))
       .build();
 

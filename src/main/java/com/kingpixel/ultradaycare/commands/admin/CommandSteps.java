@@ -1,10 +1,11 @@
 package com.kingpixel.ultradaycare.commands.admin;
 
-import com.cobblemon.mod.common.Cobblemon;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.kingpixel.cobbleutils.api.PermissionApi;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.models.EggData;
+import com.kingpixel.ultradaycare.models.User;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -13,7 +14,6 @@ import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 
 import java.util.List;
-import java.util.Objects;
 
 /**
  * @author Carlos Varas Alonso - 05/04/2025 2:03
@@ -34,12 +34,19 @@ public class CommandSteps {
                       var players = EntityArgumentType.getPlayers(context, "player");
                       int amount = IntegerArgumentType.getInteger(context, "amount");
                       for (var player : players) {
-                        var party = Cobblemon.INSTANCE.getStorage().getParty(player);
-                        for (Pokemon pokemon : party) {
-                          if (pokemon.showdownId().equals("egg")) {
-                            EggData.steps(player, pokemon, amount, Objects.requireNonNull(UltraDaycare.database.getUser(player)));
+                        DaycareStorageService.runOnMainThread(player, () -> {
+                          User user = UltraDaycare.database.getUser(player);
+                          if (user == null) {
+                            return;
                           }
-                        }
+                          List<Pokemon> partyEggs = DaycareStorageService.snapshotParty(
+                            player,
+                            pokemon -> "egg".equals(pokemon.showdownId())
+                          );
+                          for (Pokemon egg : partyEggs) {
+                            EggData.steps(player, egg, amount, user);
+                          }
+                        });
                       }
                       return 1;
                     })

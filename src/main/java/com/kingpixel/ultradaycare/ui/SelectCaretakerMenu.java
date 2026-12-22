@@ -5,7 +5,8 @@ import ca.landonjw.gooeylibs2.api.button.Button;
 import ca.landonjw.gooeylibs2.api.button.GooeyButton;
 import ca.landonjw.gooeylibs2.api.page.GooeyPage;
 import ca.landonjw.gooeylibs2.api.template.types.ChestTemplate;
-import com.cobblemon.mod.common.Cobblemon;
+import com.cobblemon.mod.common.api.pokemon.stats.Stats;
+import com.cobblemon.mod.common.battles.BattleRegistry;
 import com.cobblemon.mod.common.item.PokemonItem;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.kingpixel.cobbleutils.CobbleUtils;
@@ -15,6 +16,7 @@ import com.kingpixel.cobbleutils.Model.Rectangle;
 import com.kingpixel.cobbleutils.util.AdventureTranslator;
 import com.kingpixel.cobbleutils.util.PokemonUtils;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.models.IncubatorSlot;
 import com.kingpixel.ultradaycare.models.User;
 import lombok.Data;
@@ -91,20 +93,10 @@ public class SelectCaretakerMenu {
 
   private List<Button> getButtons(IncubatorSlot slot, ServerPlayerEntity player, User user) {
     List<Button> buttons = new ArrayList<>();
-
-    for (Pokemon pokemon : Cobblemon.INSTANCE.getStorage().getParty(player)) {
-      if (isValidCaretakerPokemon(pokemon)) {
-        addPokemon(pokemon, slot, player, user, buttons);
-      }
+    List<Pokemon> candidates = DaycareStorageService.snapshotPartyAndPc(player, this::isValidCaretakerPokemon);
+    for (Pokemon pokemon : candidates) {
+      addPokemon(pokemon, slot, player, user, buttons);
     }
-
-    var pc = Cobblemon.INSTANCE.getStorage().getPC(player);
-    for (Pokemon pokemon : pc) {
-      if (isValidCaretakerPokemon(pokemon)) {
-        addPokemon(pokemon, slot, player, user, buttons);
-      }
-    }
-
     return buttons;
   }
 
@@ -123,7 +115,7 @@ public class SelectCaretakerMenu {
 
     // Calculate caretaker speed multiplier preview
     int sum = 0;
-    for (var stat : com.cobblemon.mod.common.api.pokemon.stats.Stats.values()) {
+    for (Stats stat : Stats.values()) {
       if (stat.ordinal() < 6) {
         sum += pokemon.getIvs().getOrDefault(stat);
       }
@@ -144,21 +136,27 @@ public class SelectCaretakerMenu {
         .display(display)
         .with(DataComponentTypes.CUSTOM_NAME, AdventureTranslator.toNative(PokemonUtils.getTranslatedName(pokemon)))
         .with(DataComponentTypes.LORE, new LoreComponent(AdventureTranslator.toNativeL(lore)))
-        .onClick(action -> UltraDaycare.getAsyncContext().runAsync(() -> {
-          // If slot already had a caretaker, return it to party
-          if (slot.getCaretaker() != null) {
-            Pokemon old = slot.getCaretaker();
-            CobbleUtils.server.execute(() -> Cobblemon.INSTANCE.getStorage().getParty(player).add(old));
+        .onClick(action -> DaycareStorageService.runOnMainThread(player, () -> {
+          if (BattleRegistry.getBattleByParticipatingPlayer(player) != null) {
+            return;
+          }
+          if (!isValidCaretakerPokemon(pokemon)) {
+            return;
+          }
+          Pokemon removedPokemon = DaycareStorageService.removeByUuid(player, pokemon.getUuid());
+          if (removedPokemon == null) {
+            return;
+          }
+          Pokemon previousCaretaker = slot.getCaretaker();
+          if (previousCaretaker != null && !DaycareStorageService.givePokemon(player, previousCaretaker, true)) {
+            DaycareStorageService.givePokemon(player, removedPokemon, false);
+            return;
           }
 
-          slot.setCaretaker(pokemon);
+          slot.setCaretaker(removedPokemon);
           slot.recalculateRequirements();
           user.markDirty();
-
-          CobbleUtils.server.execute(() -> {
-            Cobblemon.INSTANCE.getStorage().getParty(player).remove(pokemon);
-            Cobblemon.INSTANCE.getStorage().getPC(player).remove(pokemon);
-          });
+          user.save();
 
           UltraDaycare.language.getIncubatorsMenu().open(player, user);
         }))

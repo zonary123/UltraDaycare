@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 
 # ---- Comprobar que existe gradle.properties ----
 $gradleFile = "gradle.properties"

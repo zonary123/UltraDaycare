@@ -1,13 +1,11 @@
 package com.kingpixel.ultradaycare.models;
 
-import com.cobblemon.mod.common.Cobblemon;
-import com.cobblemon.mod.common.api.storage.party.PlayerPartyStore;
 import com.cobblemon.mod.common.pokemon.Pokemon;
-import com.kingpixel.cobbleutils.CobbleUtils;
 import com.kingpixel.cobbleutils.util.PlayerUtils;
 import com.kingpixel.cobbleutils.util.TypeMessage;
 import com.kingpixel.cobbleutils.util.UtilsFile;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.mechanics.pokemon.DayCarePokemon;
 import lombok.Data;
 import lombok.Getter;
@@ -76,7 +74,7 @@ public class User {
     this.playerName = player.getGameProfile().getName();
   }
 
-  public synchronized static User fromDocument(Document document) {
+  public static synchronized User fromDocument(Document document) {
     return UtilsFile.getGson().fromJson(document.toJson(), User.class);
   }
 
@@ -111,8 +109,11 @@ public class User {
 
   public void setCooldownHatch(ServerPlayerEntity player) {
     this.cooldownHatch = System.currentTimeMillis() +
-      PlayerUtils.getCooldown(UltraDaycare.config.getCooldownsHatch(),
-        UltraDaycare.config.getDefaultCooldownHatch(), player);
+      PlayerUtils.getCooldown(
+        UltraDaycare.config.getCooldownsHatch(),
+        UltraDaycare.config.getDefaultCooldownHatch(),
+        player
+      );
   }
 
   public boolean hasCooldownBreed(ServerPlayerEntity player) {
@@ -121,16 +122,23 @@ public class User {
   }
 
   public void setCooldownBreed(ServerPlayerEntity player) {
-    this.cooldownBreed =
-      System.currentTimeMillis() + PlayerUtils.getCooldown(UltraDaycare.config.getCooldownsBreed(),
-        UltraDaycare.config.getDefaultCooldownBreed(), player);
+    this.cooldownBreed = System.currentTimeMillis() +
+      PlayerUtils.getCooldown(
+        UltraDaycare.config.getCooldownsBreed(),
+        UltraDaycare.config.getDefaultCooldownBreed(),
+        player
+      );
   }
 
-  public synchronized boolean check(int numPlots, ServerPlayerEntity player) {
-    if (player == null) throw new IllegalArgumentException("The player cannot be null.");
+  public boolean check(int numPlots, ServerPlayerEntity player) {
+    if (player == null) {
+      throw new IllegalArgumentException("The player cannot be null.");
+    }
+    return DaycareStorageService.callOnMainThread(player, () -> checkOnMainThread(numPlots, player), false);
+  }
 
+  private synchronized boolean checkOnMainThread(int numPlots, ServerPlayerEntity player) {
     boolean update = false;
-
 
     if (plots == null) {
       UltraDaycare.LOGGER.error("UserInformation plots was null for player " + player.getGameProfile().getName() + " fixing...");
@@ -157,27 +165,47 @@ public class User {
       }
       update = true;
     } else if (currentSize > numPlots) {
-      var party = Cobblemon.INSTANCE.getStorage().getParty(player);
       for (int i = currentSize - 1; i >= numPlots; i--) {
-        Plot plot = plots.remove(i);
-        if (plot == null) continue;
+        Plot plot = plots.get(i);
+        if (plot == null) {
+          plots.remove(i);
+          update = true;
+          continue;
+        }
 
-        returnToParty(player, party, plot.getMale(), "male");
-        returnToParty(player, party, plot.getFemale(), "female");
-        plot.giveEggs(player);
+        if (plot.getMale() != null && returnToStorage(player, plot.getMale(), "male")) {
+          plot.setMale(null);
+          update = true;
+        }
+        if (plot.getFemale() != null && returnToStorage(player, plot.getFemale(), "female")) {
+          plot.setFemale(null);
+          update = true;
+        }
+        if (plot.hasEggs() && plot.giveEggs(player)) {
+          update = true;
+        }
+        if (plot.notParents() && !plot.hasEggs()) {
+          plots.remove(i);
+          update = true;
+        }
       }
-      update = true;
     }
 
     return update;
   }
 
-  private void returnToParty(ServerPlayerEntity player, PlayerPartyStore party, Pokemon pokemon, String type) {
-    if (pokemon == null) return;
+  private boolean returnToStorage(ServerPlayerEntity player, Pokemon pokemon, String type) {
+    if (pokemon == null) {
+      return true;
+    }
 
-    String name = type.equals("egg") ?
-      pokemon.getPersistentData().getString(DayCarePokemon.TAG_POKEMON) :
-      pokemon.getDisplayName(false).getString();
+    if (!DaycareStorageService.givePokemon(player, pokemon, true)) {
+      return false;
+    }
+
+    String name = type.equals("egg")
+      ? pokemon.getPersistentData().getString(DayCarePokemon.TAG_POKEMON)
+      : pokemon.getDisplayName(false).getString();
 
     PlayerUtils.sendMessage(
       player,
@@ -185,13 +213,17 @@ public class User {
       UltraDaycare.language.getPrefix(),
       TypeMessage.CHAT
     );
-    CobbleUtils.server.execute(() -> party.add(pokemon));
+    return true;
   }
 
+  public boolean checkIncubators(int numSlots, ServerPlayerEntity player) {
+    if (player == null) {
+      throw new IllegalArgumentException("The player cannot be null.");
+    }
+    return DaycareStorageService.callOnMainThread(player, () -> checkIncubatorsOnMainThread(numSlots, player), false);
+  }
 
-  public synchronized boolean checkIncubators(int numSlots, ServerPlayerEntity player) {
-    if (player == null) throw new IllegalArgumentException("The player cannot be null.");
-
+  private synchronized boolean checkIncubatorsOnMainThread(int numSlots, ServerPlayerEntity player) {
     boolean update = false;
     checkDailyReset();
 
@@ -211,27 +243,33 @@ public class User {
       }
       update = true;
     } else if (currentSize > numSlots) {
-      var party = Cobblemon.INSTANCE.getStorage().getParty(player);
       for (int i = currentSize - 1; i >= numSlots; i--) {
-        IncubatorSlot slot = incubatorSlots.remove(i);
-        if (slot == null) continue;
-        if (slot.getCaretaker() != null) {
-          returnToParty(player, party, slot.getCaretaker(), "caretaker");
+        IncubatorSlot slot = incubatorSlots.get(i);
+        if (slot == null) {
+          incubatorSlots.remove(i);
+          update = true;
+          continue;
+        }
+        if (slot.getCaretaker() != null && returnToStorage(player, slot.getCaretaker(), "caretaker")) {
           slot.setCaretaker(null);
+          update = true;
         }
         if (slot.getEgg() != null) {
           storedEggs.add(slot.getEgg());
           slot.setEgg(null);
+          update = true;
+        }
+        if (!slot.hasCaretaker() && !slot.hasEgg()) {
+          incubatorSlots.remove(i);
+          update = true;
         }
       }
-      update = true;
     }
     return update;
   }
 
   public synchronized void checkDailyReset() {
     long now = System.currentTimeMillis();
-    // 24 hours in millis = 86,400,000
     if (now - lastDailyResetTimestamp >= 86_400_000L) {
       dailyPurchasedIncubators = 0;
       lastDailyResetTimestamp = now;
@@ -261,7 +299,11 @@ public class User {
     markDirty();
   }
 
-  public synchronized boolean fix(ServerPlayerEntity player) {
+  public boolean fix(ServerPlayerEntity player) {
+    return DaycareStorageService.callOnMainThread(player, () -> fixOnMainThread(player), false);
+  }
+
+  private synchronized boolean fixOnMainThread(ServerPlayerEntity player) {
     boolean update = false;
     if (plots == null) {
       UltraDaycare.LOGGER.error("UserInformation plots was null for player " + player.getGameProfile().getName() + " fixing...");
@@ -287,14 +329,16 @@ public class User {
           update = true;
         }
       }
-      if (plot.checkEgg(player, this)) update = true;
+      if (plot.checkEgg(player, this)) {
+        update = true;
+      }
     }
     return update;
   }
 
   public CharSequence getIndexPlot(Plot plot) {
     int index = plots.indexOf(plot) + 1;
-    return index + "";
+    return String.valueOf(index);
   }
 
   public CompletableFuture<Void> save() {

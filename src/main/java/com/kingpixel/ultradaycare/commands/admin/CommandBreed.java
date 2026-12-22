@@ -1,6 +1,5 @@
 package com.kingpixel.ultradaycare.commands.admin;
 
-import com.cobblemon.mod.common.Cobblemon;
 import com.cobblemon.mod.common.command.argument.PartySlotArgumentType;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.kingpixel.cobbleutils.api.PermissionApi;
@@ -8,6 +7,7 @@ import com.kingpixel.cobbleutils.util.PlayerUtils;
 import com.kingpixel.cobbleutils.util.PokemonUtils;
 import com.kingpixel.cobbleutils.util.TypeMessage;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.models.Plot;
 import com.kingpixel.ultradaycare.models.SelectGender;
 import com.mojang.brigadier.CommandDispatcher;
@@ -91,9 +91,12 @@ public class CommandBreed {
       UltraDaycare.LOGGER.info("femaleCanBreed: " + femaleCanBreed);
     }
     if (maleCanBreed && femaleCanBreed) {
-      Cobblemon.INSTANCE.getStorage().getParty(player).add(plot.createEgg(player));
-      user.setCooldownBreed(player);
-      user.markDirty();
+      Pokemon egg = plot.createEgg(player);
+      if (DaycareStorageService.givePokemon(player, egg, true)) {
+        user.setCooldownBreed(player);
+        user.markDirty();
+        user.save();
+      }
     } else {
       PlayerUtils.sendMessage(
         player,

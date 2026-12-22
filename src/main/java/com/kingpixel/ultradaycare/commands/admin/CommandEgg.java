@@ -1,10 +1,10 @@
 package com.kingpixel.ultradaycare.commands.admin;
 
-import com.cobblemon.mod.common.Cobblemon;
 import com.cobblemon.mod.common.api.pokemon.PokemonProperties;
 import com.cobblemon.mod.common.command.argument.PokemonPropertiesArgumentType;
 import com.kingpixel.cobbleutils.api.PermissionApi;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.mechanics.Mechanics;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -31,15 +31,21 @@ public class CommandEgg {
                   CommandManager.argument("pokemon", PokemonPropertiesArgumentType.Companion.properties())
                     .executes(context -> {
                         var players = EntityArgumentType.getPlayers(context, "player");
-                        var pokemon =
-                          PokemonPropertiesArgumentType.Companion.getPokemonProperties(context, "pokemon").create();
-                        var egg = PokemonProperties.Companion.parse("egg").create();
+                        var pokemonProps = PokemonPropertiesArgumentType.Companion.getPokemonProperties(context, "pokemon");
 
                         for (var player : players) {
-                          for (Mechanics mechanic : UltraDaycare.mechanics) {
-                            mechanic.createEgg(player, pokemon, egg);
-                          }
-                          Cobblemon.INSTANCE.getStorage().getParty(player).add(egg);
+                          DaycareStorageService.runOnMainThread(player, () -> {
+                            if (!DaycareStorageService.hasStorageSpace(player)) {
+                              DaycareStorageService.notifyStorageFull(player);
+                              return;
+                            }
+                            var pokemon = pokemonProps.create();
+                            var egg = PokemonProperties.Companion.parse("egg").create();
+                            for (Mechanics mechanic : UltraDaycare.mechanics) {
+                              mechanic.createEgg(player, pokemon, egg);
+                            }
+                            DaycareStorageService.givePokemon(player, egg, true);
+                          });
                         }
                         return 1;
                       }

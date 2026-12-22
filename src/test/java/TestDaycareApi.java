@@ -11,6 +11,9 @@ import com.kingpixel.ultradaycare.api.model.PlotView;
 import com.kingpixel.ultradaycare.api.ui.DaycareMenuProvider;
 import com.kingpixel.ultradaycare.api.ui.DaycareMenuRegistry;
 import com.kingpixel.ultradaycare.api.ui.DefaultGooeyDaycareMenuProvider;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
+import com.kingpixel.ultradaycare.config.Language;
+import com.kingpixel.ultradaycare.models.EggData;
 import com.kingpixel.ultradaycare.models.SelectGender;
 import net.minecraft.server.network.ServerPlayerEntity;
 import org.junit.jupiter.api.AfterEach;
@@ -248,6 +251,34 @@ class TestDaycareApi {
   void testServiceGetters() {
     assertNotNull(DaycareApi.getActionService());
     assertNotNull(DaycareApi.getContextService());
+  }
+
+  @Test
+  void testStorageServiceSafetyWhenServerUnavailable() {
+    assertFalse(DaycareStorageService.hasSpace(null, null));
+    assertFalse(DaycareStorageService.hasStorageSpace(null));
+    assertFalse(DaycareStorageService.givePokemon(null, null));
+    assertFalse(DaycareStorageService.givePokemon(null, null, false));
+    assertFalse(DaycareStorageService.removeFromStorage(null, null));
+    assertNull(DaycareStorageService.findInStorage(null, UUID.randomUUID()));
+    assertNull(DaycareStorageService.removeByUuid(null, UUID.randomUUID()));
+    assertTrue(DaycareStorageService.snapshotParty(null, p -> true).isEmpty());
+    assertTrue(DaycareStorageService.snapshotPartyAndPc(null, p -> true).isEmpty());
+    assertEquals("fallback", DaycareStorageService.callOnMainThread(null, () -> "executed", "fallback"));
+    assertFalse(DaycareStorageService.runOnMainThread(null, () -> {}));
+    assertFalse(EggData.hatch(null, null));
+  }
+
+  @Test
+  void testLanguageStorageFullMessageDefaultAndRepair() {
+    Language lang = new Language();
+    assertNotNull(lang.getMessageStorageFull());
+    assertFalse(lang.getMessageStorageFull().isBlank());
+
+    lang.setMessageStorageFull(null);
+    lang.check();
+    assertNotNull(lang.getMessageStorageFull());
+    assertFalse(lang.getMessageStorageFull().isBlank());
   }
 
   private static class TestCustomDaycareMenuProvider implements DaycareMenuProvider {

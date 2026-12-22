@@ -7,6 +7,7 @@ import com.kingpixel.cobbleutils.api.PermissionApi;
 import com.kingpixel.cobbleutils.util.PlayerUtils;
 import com.kingpixel.cobbleutils.util.TypeMessage;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.models.EggData;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -98,39 +99,53 @@ public class CommandHatch {
     );
   }
 
-  private static void hatch(String TYPE_HATCH, CommandContext<ServerCommandSource> context, ServerPlayerEntity player, boolean byPassCooldown) {
-    List<Pokemon> pokemons = new ArrayList<>();
-    if (TYPE_HATCH.equals(HATCH_ALL_TYPE)) {
-      for (Pokemon pokemon : Cobblemon.INSTANCE.getStorage().getParty(player)) {
-        pokemons.add(pokemon);
-      }
-      if (pokemons.isEmpty()) return;
-    } else {
-      var pokemon = PartySlotArgumentType.Companion.getPokemon(context, "slot");
-      pokemons.add(pokemon);
-    }
-    boolean hasEgg = pokemons
-      .stream()
-      .anyMatch(pokemon -> pokemon.getSpecies().showdownId().equals("egg"));
-    if (!hasEgg) return;
-    var user = UltraDaycare.database.getUser(player);
-    if (user == null) return;
-    if (!byPassCooldown && user.hasCooldownHatch(player)) {
-      PlayerUtils.sendMessage(
-        player,
-        UltraDaycare.language.getMessageCooldownHatch()
-          .replace("%cooldown%", PlayerUtils.getCooldown(user.getCooldownHatch())),
-        UltraDaycare.language.getPrefix(),
-        TypeMessage.CHAT
-      );
+  private static void hatch(String typeHatch, CommandContext<ServerCommandSource> context, ServerPlayerEntity player, boolean byPassCooldown) {
+    if (player == null) {
       return;
     }
+    DaycareStorageService.runOnMainThread(player, () -> {
+      List<Pokemon> pokemons = new ArrayList<>();
+      if (typeHatch.equals(HATCH_ALL_TYPE)) {
+        for (Pokemon pokemon : Cobblemon.INSTANCE.getStorage().getParty(player)) {
+          if (pokemon != null) {
+            pokemons.add(pokemon);
+          }
+        }
+        if (pokemons.isEmpty()) return;
+      } else {
+        Pokemon pokemon = PartySlotArgumentType.Companion.getPokemon(context, "slot");
+        if (pokemon != null) {
+          pokemons.add(pokemon);
+        }
+      }
+      boolean hasEgg = pokemons.stream()
+        .anyMatch(pokemon -> "egg".equals(pokemon.getSpecies().showdownId()));
+      if (!hasEgg) return;
+      var user = UltraDaycare.database.getUser(player);
+      if (user == null) return;
+      if (!byPassCooldown && user.hasCooldownHatch(player)) {
+        PlayerUtils.sendMessage(
+          player,
+          UltraDaycare.language.getMessageCooldownHatch()
+            .replace("%cooldown%", PlayerUtils.getCooldown(user.getCooldownHatch())),
+          UltraDaycare.language.getPrefix(),
+          TypeMessage.CHAT
+        );
+        return;
+      }
 
-    for (Pokemon pokemon : pokemons) {
-      if (!pokemon.getSpecies().showdownId().equals("egg")) continue;
-      EggData.hatch(player, pokemon);
-    }
-    user.setCooldownHatch(player);
-    user.save();
+      boolean anyHatched = false;
+      for (Pokemon pokemon : pokemons) {
+        if (!"egg".equals(pokemon.getSpecies().showdownId())) continue;
+        if (EggData.hatch(player, pokemon)) {
+          anyHatched = true;
+        }
+      }
+      if (anyHatched) {
+        user.setCooldownHatch(player);
+        user.markDirty();
+        user.save();
+      }
+    });
   }
 }

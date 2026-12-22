@@ -5,7 +5,7 @@ import ca.landonjw.gooeylibs2.api.button.Button;
 import ca.landonjw.gooeylibs2.api.button.GooeyButton;
 import ca.landonjw.gooeylibs2.api.page.GooeyPage;
 import ca.landonjw.gooeylibs2.api.template.types.ChestTemplate;
-import com.cobblemon.mod.common.Cobblemon;
+import com.cobblemon.mod.common.battles.BattleRegistry;
 import com.cobblemon.mod.common.item.PokemonItem;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.kingpixel.cobbleutils.CobbleUtils;
@@ -13,8 +13,8 @@ import com.kingpixel.cobbleutils.Model.ItemModel;
 import com.kingpixel.cobbleutils.Model.PanelsConfig;
 import com.kingpixel.cobbleutils.Model.Rectangle;
 import com.kingpixel.cobbleutils.util.AdventureTranslator;
-import com.kingpixel.cobbleutils.util.PokemonUtils;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.mechanics.pokemon.DayCarePokemon;
 import com.kingpixel.ultradaycare.models.IncubatorSlot;
 import com.kingpixel.ultradaycare.models.User;
@@ -102,18 +102,13 @@ public class SelectEggMenu {
       }
     }
 
-    // 2. Party eggs
-    for (Pokemon egg : Cobblemon.INSTANCE.getStorage().getParty(player)) {
-      if (egg != null && "egg".equalsIgnoreCase(egg.showdownId())) {
-        addEggButton(egg, slot, player, user, buttons, false);
-      }
-    }
-
-    // 3. PC eggs
-    for (Pokemon egg : Cobblemon.INSTANCE.getStorage().getPC(player)) {
-      if (egg != null && "egg".equalsIgnoreCase(egg.showdownId())) {
-        addEggButton(egg, slot, player, user, buttons, false);
-      }
+    // 2. Party & PC eggs (snapshotted on the main server thread)
+    List<Pokemon> storageEggs = DaycareStorageService.snapshotPartyAndPc(
+      player,
+      egg -> "egg".equalsIgnoreCase(egg.showdownId())
+    );
+    for (Pokemon egg : storageEggs) {
+      addEggButton(egg, slot, player, user, buttons, false);
     }
 
     return buttons;
@@ -135,27 +130,34 @@ public class SelectEggMenu {
         .display(display)
         .with(DataComponentTypes.CUSTOM_NAME, AdventureTranslator.toNative("&6Pokémon Egg (" + speciesName + ")"))
         .with(DataComponentTypes.LORE, new LoreComponent(AdventureTranslator.toNativeL(lore)))
-        .onClick(action -> UltraDaycare.getAsyncContext().runAsync(() -> {
-          // If slot already had an egg, return it to storage
-          if (slot.getEgg() != null) {
-            Pokemon oldEgg = slot.getEgg();
-            user.getStoredEggs().add(oldEgg);
+        .onClick(action -> DaycareStorageService.runOnMainThread(player, () -> {
+          if (!isFromStorage && BattleRegistry.getBattleByParticipatingPlayer(player) != null) {
+            return;
           }
 
-          slot.setEgg(egg);
+          Pokemon targetEgg;
+          if (isFromStorage) {
+            if (user.getStoredEggs() == null || !user.getStoredEggs().remove(egg)) {
+              return;
+            }
+            targetEgg = egg;
+          } else {
+            targetEgg = DaycareStorageService.removeByUuid(player, egg.getUuid());
+            if (targetEgg == null) {
+              return;
+            }
+          }
+
+          if (slot.getEgg() != null) {
+            user.getStoredEggs().add(slot.getEgg());
+          }
+
+          slot.setEgg(targetEgg);
           slot.resetProgress();
           slot.recalculateRequirements();
-
-          if (isFromStorage) {
-            user.getStoredEggs().remove(egg);
-          } else {
-            CobbleUtils.server.execute(() -> {
-              Cobblemon.INSTANCE.getStorage().getParty(player).remove(egg);
-              Cobblemon.INSTANCE.getStorage().getPC(player).remove(egg);
-            });
-          }
-
           user.markDirty();
+          user.save();
+
           UltraDaycare.language.getIncubatorsMenu().open(player, user);
         }))
         .build();

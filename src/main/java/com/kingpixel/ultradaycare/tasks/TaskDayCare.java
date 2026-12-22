@@ -11,6 +11,7 @@ import com.kingpixel.ultradaycare.api.PokeMMODaycareMode;
 import com.kingpixel.ultradaycare.config.EggHatchMethod;
 import com.kingpixel.ultradaycare.mechanics.pokemon.DayCarePokemon;
 import com.kingpixel.ultradaycare.models.EggData;
+import com.kingpixel.ultradaycare.models.IncubatorSlot;
 import com.kingpixel.ultradaycare.models.Plot;
 import com.kingpixel.ultradaycare.models.Position;
 import com.kingpixel.ultradaycare.models.User;
@@ -20,7 +21,9 @@ import net.minecraft.entity.EntityPose;
 import net.minecraft.server.network.ServerPlayerEntity;
 import org.spongepowered.asm.mixin.Unique;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
@@ -124,10 +127,14 @@ public class TaskDayCare implements Runnable {
     if (user == null)
       return;
     double finalMovement = deltaMovement * getAbilityMultiplier(party);
+    List<Pokemon> partyEggs = new ArrayList<>();
     for (Pokemon pokemon : party) {
       if (pokemon != null && "egg".equals(pokemon.showdownId())) {
-        EggData.steps(player, pokemon, finalMovement, user);
+        partyEggs.add(pokemon);
       }
+    }
+    for (Pokemon egg : partyEggs) {
+      EggData.steps(player, egg, finalMovement, user);
     }
   }
 
@@ -136,7 +143,7 @@ public class TaskDayCare implements Runnable {
       return;
     }
     boolean changed = false;
-    for (com.kingpixel.ultradaycare.models.IncubatorSlot slot : user.getIncubatorSlots()) {
+    for (IncubatorSlot slot : user.getIncubatorSlots()) {
       if (slot != null && slot.isIncubating()) {
         slot.tick(0, 1000L);
         changed = true;
@@ -152,7 +159,7 @@ public class TaskDayCare implements Runnable {
       return;
     }
     boolean changed = false;
-    for (com.kingpixel.ultradaycare.models.IncubatorSlot slot : user.getIncubatorSlots()) {
+    for (IncubatorSlot slot : user.getIncubatorSlots()) {
       if (slot != null && slot.isIncubating()) {
         slot.tick(deltaMovement, 0);
         changed = true;
@@ -179,9 +186,13 @@ public class TaskDayCare implements Runnable {
       try {
         PlayerPartyStore party = Cobblemon.INSTANCE.getStorage().getParty(player);
         double multiplier = getAbilityMultiplier(party);
+        List<Pokemon> partyEggs = new ArrayList<>();
         for (Pokemon pokemon : party) {
-          if (pokemon == null || !"egg".equals(pokemon.showdownId()))
-            continue;
+          if (pokemon != null && "egg".equals(pokemon.showdownId())) {
+            partyEggs.add(pokemon);
+          }
+        }
+        for (Pokemon pokemon : partyEggs) {
 
           int referenceCycles = pokemon.getPersistentData().getInt(DayCarePokemon.TAG_REFERENCE_CYCLES);
           int stepsPerCycle = (int) pokemon.getPersistentData().getDouble(DayCarePokemon.TAG_REFERENCE_STEPS);

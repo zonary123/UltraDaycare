@@ -4,7 +4,6 @@ import ca.landonjw.gooeylibs2.api.UIManager;
 import ca.landonjw.gooeylibs2.api.button.GooeyButton;
 import ca.landonjw.gooeylibs2.api.page.GooeyPage;
 import ca.landonjw.gooeylibs2.api.template.types.ChestTemplate;
-import com.cobblemon.mod.common.Cobblemon;
 import com.cobblemon.mod.common.item.PokemonItem;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.kingpixel.cobbleutils.CobbleUtils;
@@ -12,9 +11,9 @@ import com.kingpixel.cobbleutils.Model.ItemModel;
 import com.kingpixel.cobbleutils.api.EconomyApi;
 import com.kingpixel.cobbleutils.util.AdventureTranslator;
 import com.kingpixel.cobbleutils.util.PlayerUtils;
-import com.kingpixel.cobbleutils.util.PokemonUtils;
 import com.kingpixel.cobbleutils.util.TypeMessage;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.config.IncubatorConfig;
 import com.kingpixel.ultradaycare.config.IncubatorHatchMode;
 import com.kingpixel.ultradaycare.mechanics.pokemon.DayCarePokemon;
@@ -28,7 +27,6 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.server.network.ServerPlayerEntity;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -240,8 +238,22 @@ public class IncubatorsMenu {
           .display(display)
           .with(DataComponentTypes.CUSTOM_NAME, AdventureTranslator.toNative(slotHatchReady.getDisplayname()))
           .with(DataComponentTypes.LORE, new LoreComponent(AdventureTranslator.toNativeL(lore)))
-          .onClick(action -> UltraDaycare.getAsyncContext().runAsync(() -> {
+          .onClick(action -> DaycareStorageService.runOnMainThread(player, () -> {
+            if (!slot.isHasIncubator() || !slot.isHatchReady(mode)) {
+              return;
+            }
             Pokemon eggToHatch = slot.getEgg();
+            if (eggToHatch == null) {
+              return;
+            }
+            if (!DaycareStorageService.hasStorageSpace(player)) {
+              DaycareStorageService.notifyStorageFull(player);
+              return;
+            }
+            if (!EggData.hatch(player, eggToHatch)) {
+              return;
+            }
+
             slot.setEgg(null);
             slot.resetProgress();
             slot.setRemainingUses(slot.getRemainingUses() - 1);
@@ -254,11 +266,6 @@ public class IncubatorsMenu {
 
             user.markDirty();
             user.save();
-
-            if (eggToHatch != null) {
-              EggData.hatch(player, eggToHatch);
-            }
-
             open(player, user);
           }))
           .build();
@@ -333,12 +340,16 @@ public class IncubatorsMenu {
         .display(display)
         .with(DataComponentTypes.CUSTOM_NAME, AdventureTranslator.toNative(slotIncubating.getDisplayname().replace("%percentage%", String.valueOf(percentage))))
         .with(DataComponentTypes.LORE, new LoreComponent(AdventureTranslator.toNativeL(lore)))
-        .onClick(action -> UltraDaycare.getAsyncContext().runAsync(() -> {
-          // Retrieve Caretaker and Egg
+        .onClick(action -> DaycareStorageService.runOnMainThread(player, () -> {
+          if (!slot.hasCaretaker() && !slot.hasEgg()) {
+            return;
+          }
           if (slot.hasCaretaker()) {
             Pokemon caretaker = slot.getCaretaker();
+            if (!DaycareStorageService.givePokemon(player, caretaker, true)) {
+              return;
+            }
             slot.setCaretaker(null);
-            CobbleUtils.server.execute(() -> Cobblemon.INSTANCE.getStorage().getParty(player).add(caretaker));
           }
           if (slot.hasEgg()) {
             Pokemon egg = slot.getEgg();

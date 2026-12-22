@@ -4,8 +4,10 @@ import ca.landonjw.gooeylibs2.api.UIManager;
 import ca.landonjw.gooeylibs2.api.button.GooeyButton;
 import ca.landonjw.gooeylibs2.api.page.GooeyPage;
 import ca.landonjw.gooeylibs2.api.template.types.ChestTemplate;
-import com.cobblemon.mod.common.Cobblemon;
+import com.cobblemon.mod.common.CobblemonItems;
 import com.cobblemon.mod.common.api.pokemon.experience.SidemodExperienceSource;
+import com.cobblemon.mod.common.api.pokemon.stats.Stats;
+import com.cobblemon.mod.common.battles.BattleRegistry;
 import com.cobblemon.mod.common.item.PokemonItem;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.kingpixel.cobbleutils.CobbleUtils;
@@ -16,23 +18,24 @@ import com.kingpixel.cobbleutils.util.PlayerUtils;
 import com.kingpixel.cobbleutils.util.PokemonUtils;
 import com.kingpixel.cobbleutils.util.TypeMessage;
 import com.kingpixel.ultradaycare.UltraDaycare;
+import com.kingpixel.ultradaycare.api.PokeMMODaycareMode;
+import com.kingpixel.ultradaycare.application.DaycareStorageService;
 import com.kingpixel.ultradaycare.models.Plot;
 import com.kingpixel.ultradaycare.models.SelectGender;
 import com.kingpixel.ultradaycare.models.User;
 import lombok.Data;
-import com.kingpixel.ultradaycare.api.PokeMMODaycareMode;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.LoreComponent;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.registry.DynamicRegistryManager;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 
-import com.cobblemon.mod.common.api.pokemon.stats.Stats;
-import com.cobblemon.mod.common.CobblemonItems;
-import net.minecraft.item.Item;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.ArrayList;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -127,24 +130,46 @@ public class PlotMenu {
   }
 
   private void handleParentClick(Plot plot, User user, SelectGender gender, ServerPlayerEntity player) {
-    Pokemon slotPokemon = gender == SelectGender.MALE ? plot.getMale() : plot.getFemale();
+    DaycareStorageService.runOnMainThread(player, () -> {
+      if (BattleRegistry.getBattleByParticipatingPlayer(player) != null) {
+        return;
+      }
+      Pokemon slotPokemon = gender == SelectGender.MALE ? plot.getMale() : plot.getFemale();
 
-    if (slotPokemon != null) {
-      String msg = gender == SelectGender.MALE ? UltraDaycare.language.getMessageRemovedMale() : UltraDaycare.language.getMessageRemovedFemale();
-      PlayerUtils.sendMessage(player, PokemonUtils.replace(msg, slotPokemon).replace("%plot%", user.getIndexPlot(plot) + ""),
-        UltraDaycare.language.getPrefix(), TypeMessage.CHAT);
+      if (slotPokemon != null) {
+        MinecraftServer server = DaycareStorageService.resolveServer(player);
+        DynamicRegistryManager registryManager = server != null ? server.getRegistryManager() : DynamicRegistryManager.EMPTY;
+        Pokemon toAdd = slotPokemon.clone(false, registryManager);
 
-      Pokemon toAdd = slotPokemon.clone(false, CobbleUtils.server.getRegistryManager());
-      if (gender == SelectGender.MALE) plot.setMale(null);
-      else plot.setFemale(null);
+        if (!DaycareStorageService.givePokemon(player, toAdd, true)) {
+          return;
+        }
 
-      plot.checkRefund(player);
-      CobbleUtils.server.submit(() -> Cobblemon.INSTANCE.getStorage().getParty(player).add(toAdd));
-      user.markDirty();
-      open(player, plot, user, true);
-    } else {
-      UltraDaycare.language.getSelectPokemonMenu().open(player, plot, user, gender, 0);
-    }
+        if (gender == SelectGender.MALE) {
+          plot.setMale(null);
+        } else {
+          plot.setFemale(null);
+        }
+        plot.setTime(player);
+        plot.checkRefund(player);
+
+        String msg = gender == SelectGender.MALE
+          ? UltraDaycare.language.getMessageRemovedMale()
+          : UltraDaycare.language.getMessageRemovedFemale();
+        PlayerUtils.sendMessage(
+          player,
+          PokemonUtils.replace(msg, slotPokemon).replace("%plot%", String.valueOf(user.getIndexPlot(plot))),
+          UltraDaycare.language.getPrefix(),
+          TypeMessage.CHAT
+        );
+
+        user.markDirty();
+        user.save();
+        open(player, plot, user, true);
+      } else {
+        UltraDaycare.language.getSelectPokemonMenu().open(player, plot, user, gender, 0);
+      }
+    });
   }
 
   private void addEggButton(ChestTemplate template, ServerPlayerEntity player, Plot plot, User user) {
@@ -152,13 +177,18 @@ public class PlotMenu {
       ItemStack displayEgg = PokemonItem.from(plot.getEggs().getFirst());
       GooeyButton eggButton = GooeyButton.builder()
         .display(displayEgg)
-        .onClick(action -> {
+        .onClick(action -> DaycareStorageService.runOnMainThread(player, () -> {
+          int previousEggs = plot.getEggs().size();
+          int limit = plot.limitEggs(player);
           if (plot.giveEggs(player)) {
-            if (plot.getEggs().size() >= plot.limitEggs(player)) plot.setTime(player);
+            if (previousEggs >= limit && plot.getEggs().size() < limit) {
+              plot.setTime(player);
+            }
             user.markDirty();
+            user.save();
             open(player, plot, user, true);
           }
-        })
+        }))
         .build();
       egg.applyTemplate(template, eggButton);
     } else if (UltraDaycare.config.isEnableBreedingFee() && !plot.isBreedingPaid() && plot.hasTwoParents()) {

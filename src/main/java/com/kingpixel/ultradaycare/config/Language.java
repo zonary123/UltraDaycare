@@ -4,9 +4,12 @@ import com.cobblemon.mod.common.api.pokemon.stats.Stats;
 import com.kingpixel.cobbleutils.util.UtilsFile;
 import com.kingpixel.ultradaycare.UltraDaycare;
 import com.kingpixel.ultradaycare.mechanics.pokemon.DaycareIvs;
+import com.kingpixel.ultradaycare.ui.IncubatorsMenu;
 import com.kingpixel.ultradaycare.ui.PlotMenu;
 import com.kingpixel.ultradaycare.ui.PrincipalMenu;
 import com.kingpixel.ultradaycare.ui.ProfileMenu;
+import com.kingpixel.ultradaycare.ui.SelectCaretakerMenu;
+import com.kingpixel.ultradaycare.ui.SelectEggMenu;
 import com.kingpixel.ultradaycare.ui.SelectPokemonMenu;
 import lombok.Getter;
 import lombok.Setter;
@@ -37,6 +40,7 @@ public class Language {
   private String messageRemovedFemale;
   private String messageRemovedMale;
   private String messageCannotBreed;
+  private String messageStorageFull;
   private String loreFertility;
 
   // Economy & Training Messages
@@ -57,9 +61,9 @@ public class Language {
   private PlotMenu plotMenu;
   private SelectPokemonMenu selectPokemonMenu;
   private ProfileMenu profileMenu;
-  private com.kingpixel.ultradaycare.ui.IncubatorsMenu incubatorsMenu;
-  private com.kingpixel.ultradaycare.ui.SelectCaretakerMenu selectCaretakerMenu;
-  private com.kingpixel.ultradaycare.ui.SelectEggMenu selectEggMenu;
+  private IncubatorsMenu incubatorsMenu;
+  private SelectCaretakerMenu selectCaretakerMenu;
+  private SelectEggMenu selectEggMenu;
 
   public Language() {
 
@@ -96,6 +100,7 @@ public class Language {
 
     this.eggInfo = eggInfoBuilder.toString();
     this.messageCannotBreed = "%prefix% &cYou cannot breed this pokemons";
+    this.messageStorageFull = "%prefix% &cYour party and PC are full! Free up some space first.";
     this.loreFertility = "&7Fertility: &e%fertility%&7/&e%max_fertility%";
     this.eggName = "%steps%/%cycles% %pokemon%";
     this.messageReload = "%prefix% &aReloaded";
@@ -124,12 +129,15 @@ public class Language {
     this.plotMenu = new PlotMenu();
     this.selectPokemonMenu = new SelectPokemonMenu();
     this.profileMenu = new ProfileMenu();
-    this.incubatorsMenu = new com.kingpixel.ultradaycare.ui.IncubatorsMenu();
-    this.selectCaretakerMenu = new com.kingpixel.ultradaycare.ui.SelectCaretakerMenu();
-    this.selectEggMenu = new com.kingpixel.ultradaycare.ui.SelectEggMenu();
+    this.incubatorsMenu = new IncubatorsMenu();
+    this.selectCaretakerMenu = new SelectCaretakerMenu();
+    this.selectEggMenu = new SelectEggMenu();
   }
 
   public void check() {
+    if (messageStorageFull == null) {
+      messageStorageFull = "%prefix% &cYour party and PC are full! Free up some space first.";
+    }
     if (loreFertility == null) {
       loreFertility = "&7Fertility: &e%fertility%&7/&e%max_fertility%";
     }
@@ -149,13 +157,13 @@ public class Language {
       eggIvPreviewRangeFormat = "&7- %stat%: &e%min% - %max% &8(min: %min%, avg: %avg%, max: %max%)";
     }
     if (incubatorsMenu == null) {
-      incubatorsMenu = new com.kingpixel.ultradaycare.ui.IncubatorsMenu();
+      incubatorsMenu = new IncubatorsMenu();
     }
     if (selectCaretakerMenu == null) {
-      selectCaretakerMenu = new com.kingpixel.ultradaycare.ui.SelectCaretakerMenu();
+      selectCaretakerMenu = new SelectCaretakerMenu();
     }
     if (selectEggMenu == null) {
-      selectEggMenu = new com.kingpixel.ultradaycare.ui.SelectEggMenu();
+      selectEggMenu = new SelectEggMenu();
     }
   }
 
