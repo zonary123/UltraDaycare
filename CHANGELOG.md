@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.2] - 2026-12-25
+
+### Changed
+
+- **Faster & More Reliable Player Login**: Improved Masuda country detection on login so lookups run smoothly in the background with caching and automatic timeouts, preventing connection delays on local networks or when external region services are slow.
+- **Startup & Stability Improvements**: Streamlined internal startup, event handling, and Pokémon data checks for cleaner server performance.
+
 ## [1.4.1] - 2026-12-22
 
 ### Changed
@@ -223,4 +230,3 @@
 ---
 
 _UltraDaycare - The definitive breeding solution for Cobblemon._
-
